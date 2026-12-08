@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "surgical",
+  "owner": {
+    "name": "kasutu",
+    "url": "https://github.com/kasutu"
+  },
+  "description": "Install Surgical as a Claude Code plugin.",
+  "plugins": [
+    {
+      "name": "surgical",
+      "source": "./",
+      "description": "Keep coding agents to small, scoped edits and make them check side effects before risky actions.",
+      "license": "MIT",
+      "keywords": [
+        "coding",
+        "scope",
+        "safety",
+        "hooks",
+        "diff"
+      ]
+    }
+  ]
+}
