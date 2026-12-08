@@ -141,6 +141,18 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.decision(out), "deny")
         self.assertIn("changes only 1", self.reason(out))
 
+    def test_several_checks_make_one_challenge(self) -> None:
+        big = self.repo / "src" / "big.py"
+        lines = [f"line_{i} = {i}\n" for i in range(30)]
+        big.write_text("".join(lines))
+        moved = lines[1:] + lines[:1]
+        target = {"file_path": str(big), "content": "".join(moved)}
+        first = self.pre("Write", target)
+        self.assertEqual(self.decision(first), "deny")
+        self.assertIn("adds the same text back", self.reason(first))
+        self.assertIn("Use Edit", self.reason(first))
+        self.assertIsNone(self.decision(self.pre("Write", target)))
+
     def test_tight_old_string_passes(self) -> None:
         old = "def f(x):\n    return x + 1\n"
         out = self.pre("Edit", {"file_path": str(self.app), "old_string": old,

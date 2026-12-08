@@ -243,6 +243,17 @@ def pre_decision(decision: str, reason: str) -> int:
     }})
 
 
+def challenge_many(state: dict, session: str, items: list[tuple[str, str]]) -> int:
+    """One challenge for every check an action trips that has not been argued yet."""
+    fresh = [(k, w) for k, w in items if k not in state["challenged"]]
+    if not fresh:
+        return 0
+    first, *rest = fresh
+    why = " ".join(w for _, w in fresh)
+    result = challenge(state, session, first[0], why, [k for k, _ in rest])
+    return result if result is not None else 0
+
+
 def challenge(state: dict, session: str, key: str, why: str, also: list[str] | None = None) -> int | None:
     """Send the action back once. Return None when it was already challenged.
 
@@ -466,12 +477,11 @@ def on_pre_edit(event: dict, tool: str) -> int:
     if not raw:
         return 0
     path = Path(raw)
+    pending: list[tuple[str, str]] = []
 
     reason = protected_reason(path, project_dir(event))
     if reason:
-        result = challenge(state, session, f"edit:{path}", reason)
-        if result is not None:
-            return result
+        pending.append((f"edit:{path}", reason))
 
     change = planned_change(tool, tool_input, path)
     if change:
@@ -482,9 +492,7 @@ def on_pre_edit(event: dict, tool: str) -> int:
         if echo:
             why = (f"This edit to {path.name} removes {len(echo)} line(s) and adds the same text back: "
                    f"{preview(echo)}. Narrow the edit to the lines that actually change.")
-            result = challenge(state, session, f"echo:{digest}", why)
-            if result is not None:
-                return result
+            pending.append((f"echo:{digest}", why))
         for old_s, new_s in edit_pairs(tool, tool_input):
             total = len(old_s.splitlines())
             same, changed = unchanged_context(old_s, new_s)
@@ -494,19 +502,15 @@ def on_pre_edit(event: dict, tool: str) -> int:
                        f"{changed}; {same} lines are unchanged context. Trim old_string to the changed lines "
                        "plus just enough context to be unique, or use mcp__plugin_surgical_surgical__replace_lines / "
                        "replace_range with the exact line and column.")
-                result = challenge(state, session, f"oversize:{pair}", why)
-                if result is not None:
-                    return result
+                pending.append((f"oversize:{pair}", why))
         if tool == "Write":
             old_lines = old.splitlines()
             kept = len(old_lines) - len(removed)
             if len(old_lines) >= 20 and kept / len(old_lines) >= 0.5:
                 why = (f"This Write rewrites all of {path.name} but keeps {kept} of its "
                        f"{len(old_lines)} lines unchanged. Use Edit for the lines that change.")
-                result = challenge(state, session, f"rewrite:{digest}", why)
-                if result is not None:
-                    return result
-    return 0
+                pending.append((f"rewrite:{digest}", why))
+    return challenge_many(state, session, pending)
 
 
 # ---------- bash ----------

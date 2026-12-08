@@ -26,7 +26,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-SERVER = {"name": "surgical", "version": "0.3.0"}
+SERVER = {"name": "surgical", "version": "0.3.2"}
 DEFAULT_PROTOCOL = "2025-06-18"
 CONTEXT = 2
 
