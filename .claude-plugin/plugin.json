@@ -1,7 +1,7 @@
 {
   "name": "surgical",
   "description": "Keep coding agents to small, scoped edits and make them check side effects before risky actions.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "author": {
     "name": "kasutu",
     "url": "https://github.com/kasutu"

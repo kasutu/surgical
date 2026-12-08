@@ -86,6 +86,42 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse((self.home / ".copilot" / "hooks" / "surgical.json").exists())
         self.assertTrue((self.home / ".gemini" / "settings.json.surgical-bak").exists())
 
+    def test_with_serena(self) -> None:
+        bindir = self.home / "bin"
+        bindir.mkdir()
+        fake = bindir / "serena"
+        fake.write_text("#!/bin/sh\n")
+        fake.chmod(0o755)
+        (self.home / ".cursor").mkdir()
+        (self.home / ".cursor" / "mcp.json").write_text(json.dumps({"mcpServers": {"serena": {"command": "mine"}}}))
+        env_path = f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"
+        old = os.environ.get("PATH")
+        os.environ["PATH"] = env_path
+        try:
+            self.cli("install", "--with-serena", *AGENTS)
+            toml = (self.home / ".codex" / "config.toml").read_text()
+            self.assertIn("[mcp_servers.serena]", toml)
+            self.assertIn("--context=codex", toml)
+            gemini = self.read(".gemini/settings.json")["mcpServers"]["serena"]
+            self.assertEqual(gemini["command"], str(fake))
+            self.assertIn("--project-from-cwd", gemini["args"])
+            self.assertIn("--context=copilot-cli", self.read(".copilot/mcp-config.json")["mcpServers"]["serena"]["args"])
+            # An existing serena entry is left alone.
+            self.assertEqual(self.read(".cursor/mcp.json")["mcpServers"]["serena"], {"command": "mine"})
+
+            self.cli("install", "--with-serena", "codex")
+            self.assertEqual((self.home / ".codex" / "config.toml").read_text().count("[mcp_servers.serena]"), 1)
+
+            self.cli("uninstall", "--with-serena", *AGENTS)
+            toml = (self.home / ".codex" / "config.toml").read_text()
+            self.assertNotIn("serena", toml)
+            self.assertIn("[mcp_servers.other]", toml)
+            self.assertNotIn("serena", self.read(".gemini/settings.json").get("mcpServers", {}))
+            # The user's own serena entry survives uninstall too.
+            self.assertEqual(self.read(".cursor/mcp.json")["mcpServers"]["serena"], {"command": "mine"})
+        finally:
+            os.environ["PATH"] = old or ""
+
     def test_unknown_agent(self) -> None:
         env = {**os.environ, "HOME": str(self.home)}
         proc = subprocess.run([sys.executable, str(CLI), "install", "nope"], capture_output=True, text=True, env=env)

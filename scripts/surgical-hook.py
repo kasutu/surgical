@@ -61,7 +61,7 @@ RULES = """Surgical mode is on. When you change code:
 - Never remove a line only to add it back. Edit the lines that change and leave the rest in place.
 - Target the exact lines. Keep Edit's old_string to the changed lines plus only enough context to be unique. When you know the position, use the surgical MCP tools (load them with ToolSearch "select:mcp__plugin_surgical_surgical__read_range,mcp__plugin_surgical_surgical__replace_lines,mcp__plugin_surgical_surgical__replace_range"): read_range for line numbers, then replace_lines for whole lines or replace_range for part of a line (line:column).
 - Reproduce the problem first. If it is not present, say so and change nothing.
-- Before changing a function, type, schema, config key, env var, or public API, find its callers (LSP find-references or grep) and state what else will behave differently.
+- Before changing a function, type, schema, config key, env var, or public API, find its callers (Serena's find_referencing_symbols if it is available, else LSP find-references or grep) and state what else will behave differently.
 - High-impact actions: deleting files, changing schemas or migrations, changing dependencies, editing CI or deploy config, rewriting git history, touching a remote or shared environment. Before one, argue it out with yourself: is it required, what depends on it, how is it undone? Do it if it holds up; otherwise skip it and list it in your report.
 - Before you finish, re-read your diff and drop anything the task did not need. Report the files changed, what you verified (with output), what you did not verify, and any side effects."""
 

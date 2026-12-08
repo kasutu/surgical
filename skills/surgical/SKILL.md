@@ -9,7 +9,7 @@ Run this loop for every coding task. The plugin's hooks check parts of it; the r
 
 1. **Restate** the task and your assumptions in one or two lines. If the request has two readings, pick the one the context supports and say which.
 2. **Reproduce** the problem (test, command, or reading the code path). If it is not present, say so and change nothing.
-3. **Map impact.** For each symbol you plan to change, find its references (LSP find-references, or grep for Rust and TypeScript). Name the callers, routes, schemas, or apps that will behave differently.
+3. **Map impact.** For each symbol you plan to change, find its references (Serena's `find_referencing_symbols` if it is available, else LSP find-references, or grep for Rust and TypeScript). Name the callers, routes, schemas, or apps that will behave differently.
 4. **Plan** the smallest change that does the job. Name the files.
 5. **Edit** only those files and only the lines that change. Never remove a line only to add it back, and never rewrite a whole file to change part of it. When you know the position, use the surgical MCP tools (`read_range`, then `replace_lines` or `replace_range`) instead of Edit. Match the existing style. No renames, reformatting, or comment rewrites the task did not ask for.
 6. **Verify** with tests, the type checker, and the linter. Keep the output.

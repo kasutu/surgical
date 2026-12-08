@@ -8,7 +8,7 @@
 
 ## Before editing
 - State your assumptions.
-- Before changing a function, type, schema, config key, env var, or public API, find its callers and state what else will behave differently.
+- Before changing a function, type, schema, config key, env var, or public API, find its callers (Serena's `find_referencing_symbols` if it is available, else grep) and state what else will behave differently.
 
 ## High-impact actions
 Deleting files, schema or migration changes, dependency changes, CI or deploy config, git history rewrites, and anything that touches a remote or shared environment. Before one, check that the task requires it and that you know how to undo it. If it does not hold up, skip it and list it in your report.

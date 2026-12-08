@@ -32,15 +32,17 @@ Surgical is a set of hooks and an MCP server for coding agents. It runs in Claud
 
 # Installation
 
-Every agent needs Python 3.10+ and git. Pick your agent below. Each install is user-level, so it applies to every project.
+Every agent needs Python 3.10+ and git. Each install is user-level, so it applies to every project.
 
-For every agent except Claude Code, the hooks and the MCP server run from a clone of this repo, so clone it first and keep it in place:
+One line installs Surgical into every agent it finds on your machine:
 
 ```bash
-git clone https://github.com/kasutu/surgical ~/.local/share/surgical
+curl -fsSL https://raw.githubusercontent.com/kasutu/surgical/main/install.sh | sh
 ```
 
-The installer writes only Surgical's own entries, backs up each file once to `<file>.surgical-bak`, and leaves your other settings alone. `python3 ~/.local/share/surgical/scripts/surgical.py status` shows which agents it found and where Surgical is installed.
+The script clones this repo to `~/.local/share/surgical` (set `SURGICAL_DIR` to change it), or updates the clone if it is already there, then runs `scripts/surgical.py install`. Arguments after `sh -s --` pick agents and options. The installer writes only Surgical's own entries, backs up each file once to `<file>.surgical-bak`, and leaves your other settings alone. `python3 ~/.local/share/surgical/scripts/surgical.py status` shows which agents it found and where Surgical is installed.
+
+On Windows, clone the repo and run `python scripts\surgical.py install` yourself.
 
 ### <img src="./assets/readme/icon-install.svg" width="14" height="14"/> Claude Code
 
@@ -51,12 +53,18 @@ claude plugin marketplace add kasutu/surgical
 claude plugin install surgical@surgical --scope user
 ```
 
-Restart Claude Code. The line and column tools appear as `mcp__plugin_surgical_surgical__*`. No clone is needed.
+Or use the one-liner, which installs the plugin from the clone:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kasutu/surgical/main/install.sh | sh -s -- claude
+```
+
+Restart Claude Code. The line and column tools appear as `mcp__plugin_surgical_surgical__*`.
 
 ### <img src="./assets/readme/icon-install.svg" width="14" height="14"/> Codex
 
 ```bash
-python3 ~/.local/share/surgical/scripts/surgical.py install codex
+curl -fsSL https://raw.githubusercontent.com/kasutu/surgical/main/install.sh | sh -s -- codex
 ```
 
 This writes the hooks to `~/.codex/hooks.json` and the MCP server to `~/.codex/config.toml` (or under `$CODEX_HOME`). Run `/hooks` in Codex once to review and trust the new hooks. `apply_patch` edits get the same checks as other edits.
@@ -64,7 +72,7 @@ This writes the hooks to `~/.codex/hooks.json` and the MCP server to `~/.codex/c
 ### <img src="./assets/readme/icon-install.svg" width="14" height="14"/> Gemini CLI
 
 ```bash
-python3 ~/.local/share/surgical/scripts/surgical.py install gemini
+curl -fsSL https://raw.githubusercontent.com/kasutu/surgical/main/install.sh | sh -s -- gemini
 ```
 
 This writes the hooks and the MCP server to `~/.gemini/settings.json`. Run `/hooks` in Gemini CLI to confirm they are enabled.
@@ -72,7 +80,7 @@ This writes the hooks and the MCP server to `~/.gemini/settings.json`. Run `/hoo
 ### <img src="./assets/readme/icon-install.svg" width="14" height="14"/> Cursor
 
 ```bash
-python3 ~/.local/share/surgical/scripts/surgical.py install cursor
+curl -fsSL https://raw.githubusercontent.com/kasutu/surgical/main/install.sh | sh -s -- cursor
 ```
 
 This writes the hooks to `~/.cursor/hooks.json` and the MCP server to `~/.cursor/mcp.json`. The end-of-turn review arrives as a follow-up message.
@@ -80,7 +88,7 @@ This writes the hooks to `~/.cursor/hooks.json` and the MCP server to `~/.cursor
 ### <img src="./assets/readme/icon-install.svg" width="14" height="14"/> GitHub Copilot CLI
 
 ```bash
-python3 ~/.local/share/surgical/scripts/surgical.py install copilot
+curl -fsSL https://raw.githubusercontent.com/kasutu/surgical/main/install.sh | sh -s -- copilot
 ```
 
 This writes the hooks to `~/.copilot/hooks/surgical.json` and the MCP server to `~/.copilot/mcp-config.json` (or under `$COPILOT_HOME`).
@@ -88,22 +96,30 @@ This writes the hooks to `~/.copilot/hooks/surgical.json` and the MCP server to 
 ### <img src="./assets/readme/icon-install.svg" width="14" height="14"/> Devin Desktop (formerly Windsurf)
 
 ```bash
-python3 ~/.local/share/surgical/scripts/surgical.py install devin
+curl -fsSL https://raw.githubusercontent.com/kasutu/surgical/main/install.sh | sh -s -- devin
 ```
 
 This writes the hooks to `~/.config/devin/config.json` (`%APPDATA%\devin\config.json` on Windows). The installer does not register the MCP server here: add a server named `surgical` in Devin Desktop's MCP settings that runs `python3 ~/.local/share/surgical/scripts/surgical-mcp.py`.
 
 ### <img src="./assets/readme/icon-book.svg" width="14" height="14"/> Agents without hooks
 
-Aider, Cline, Zed, Amp, and other agents without a hook system can still use Surgical through MCP. Register a server that runs `python3 ~/.local/share/surgical/scripts/surgical-mcp.py`, then copy [`templates/AGENTS.md`](./templates/AGENTS.md) into the project. The agent then runs the checks itself with `begin_task`, `check_command`, `check_edit`, and `review_changes`.
+Aider, Cline, Zed, Amp, and other agents without a hook system can still use Surgical through MCP. Run the one-liner with no agent names (or `git clone` the repo to `~/.local/share/surgical`), register a server that runs `python3 ~/.local/share/surgical/scripts/surgical-mcp.py`, then copy [`templates/AGENTS.md`](./templates/AGENTS.md) into the project. The agent then runs the checks itself with `begin_task`, `check_command`, `check_edit`, and `review_changes`.
+
+### <img src="./assets/readme/icon-star.svg" width="14" height="14"/> Code search with Serena (optional)
+
+Surgical tells the agent to find a symbol's callers before it changes the symbol. [Serena](https://github.com/oraios/serena) gives the agent language-server search for that: `find_symbol`, `find_referencing_symbols`, `get_symbols_overview`, and more. Add `--with-serena` to set it up next to Surgical:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kasutu/surgical/main/install.sh | sh -s -- codex --with-serena
+```
+
+If the `serena` command is missing, the installer runs `uv tool install -p 3.13 serena-agent`, so it needs [uv](https://docs.astral.sh/uv/). Then it registers Serena's MCP server for each agent with that agent's Serena context (`claude-code`, `codex`, `copilot-cli`, or `ide`), `--project-from-cwd`, and the browser dashboard turned off. A `serena` entry you already have is left alone. Devin Desktop needs the server added by hand; the installer prints the command. Serena downloads most language servers on first use; a few languages need their toolchain installed first (see Serena's docs).
 
 ### <img src="./assets/readme/icon-sliders.svg" width="14" height="14"/> Updating and removing
 
-Claude Code: run `claude plugin marketplace update surgical`, then `claude plugin update surgical@surgical --scope user`. If you installed from a local clone (pass its path to `claude plugin marketplace add`), bump `version` in `.claude-plugin/plugin.json` after a change so the update picks it up.
+Run the one-liner again. It pulls the clone, and the hooks point at the clone, so there is nothing else to reinstall. For the Claude Code plugin installed by name, run `claude plugin marketplace update surgical`, then `claude plugin update surgical@surgical --scope user`. If you work on a local clone, bump `version` in `.claude-plugin/plugin.json` after a change so the update picks it up.
 
-Other agents: `git -C ~/.local/share/surgical pull`. The hooks point at the clone, so there is nothing to reinstall.
-
-To remove Surgical from an agent, run `python3 ~/.local/share/surgical/scripts/surgical.py uninstall <agent>`. With no agent name, `install` and `uninstall` act on every agent the installer finds.
+To remove Surgical from an agent, run `python3 ~/.local/share/surgical/scripts/surgical.py uninstall <agent>`. Add `--with-serena` to also remove the Serena entries the installer added. With no agent name, `uninstall` acts on every agent where Surgical is installed.
 
 <br />
 <br />

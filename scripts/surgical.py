@@ -2,8 +2,8 @@
 """Install Surgical's hooks and MCP server into coding agents.
 
   python3 scripts/surgical.py status
-  python3 scripts/surgical.py install [AGENT ...]     default: every agent found on this machine
-  python3 scripts/surgical.py uninstall [AGENT ...]
+  python3 scripts/surgical.py install [--with-serena] [AGENT ...]     default: every agent found on this machine
+  python3 scripts/surgical.py uninstall [--with-serena] [AGENT ...]
 
 Agents: claude, codex, gemini, cursor, copilot, devin (Devin Desktop, formerly Windsurf).
 
@@ -11,6 +11,10 @@ Everything goes into user-level config, so it applies to every project. Each
 file is backed up once to <file>.surgical-bak before its first change, and
 only Surgical's own entries are added or removed. Other settings stay as
 they are.
+
+--with-serena also registers Serena's MCP server (code search by symbol and
+references) for each agent, installing Serena with uv first if needed. An
+existing serena entry is left alone. On uninstall it removes the serena entries.
 """
 
 from __future__ import annotations
@@ -280,6 +284,113 @@ def uninstall_claude() -> list[str]:
     return ["plugin surgical@surgical removed"]
 
 
+# ---------- serena (optional code search) ----------
+
+SERENA_CONTEXT = {"claude": "claude-code", "codex": "codex", "copilot": "copilot-cli",
+                  "gemini": "ide", "cursor": "ide", "devin": "ide"}
+
+
+def serena_bin() -> str | None:
+    """Path to the serena command, installing it with uv if it is missing."""
+    found = shutil.which("serena")
+    if found:
+        return found
+    uv = shutil.which("uv")
+    if not uv:
+        return None
+    subprocess.run([uv, "tool", "install", "-p", "3.13", "serena-agent"], check=False)
+    found = shutil.which("serena")
+    if found:
+        return found
+    bindir = subprocess.run([uv, "tool", "dir", "--bin"], capture_output=True, text=True).stdout.strip()
+    exe = Path(bindir) / ("serena.exe" if os.name == "nt" else "serena")
+    return str(exe) if bindir and exe.exists() else None
+
+
+def serena_args(agent: str) -> list[str]:
+    return ["start-mcp-server", f"--context={SERENA_CONTEXT[agent]}", "--project-from-cwd",
+            "--open-web-dashboard", "False"]
+
+
+def serena_json(path: Path, entry: dict) -> str:
+    data = read_json(path)
+    servers = data.setdefault("mcpServers", {})
+    if "serena" in servers:
+        return f"serena: already in {path}, left as is"
+    servers["serena"] = entry
+    write_json(path, data)
+    return f"serena: {path}"
+
+
+def unserena_json(path: Path, agent: str) -> None:
+    """Remove the serena entry only if Surgical wrote it (same arguments)."""
+    if path.exists():
+        data = read_json(path)
+        entry = (data.get("mcpServers") or {}).get("serena")
+        if isinstance(entry, dict) and entry.get("args") == serena_args(agent):
+            data["mcpServers"].pop("serena")
+            write_json(path, data)
+
+
+def drop_toml_table(path: Path, table: str, only_if: str) -> None:
+    if not path.exists() or only_if not in path.read_text(encoding="utf-8"):
+        return
+    out, skip = [], False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip().startswith("["):
+            skip = line.strip() == table
+        if not skip:
+            out.append(line)
+    backup(path)
+    path.write_text("\n".join(out).rstrip("\n") + "\n", encoding="utf-8")
+
+
+def install_serena(agent: str, exe: str) -> str:
+    args = serena_args(agent)
+    if agent == "claude":
+        if not shutil.which("claude"):
+            return "serena: claude not on PATH; skipped"
+        proc = subprocess.run(["claude", "mcp", "add", "--scope", "user", "serena", "--", exe, *args],
+                              capture_output=True, text=True)
+        return "serena: claude mcp (user scope)" if proc.returncode == 0 else \
+            f"serena: claude mcp add failed or serena exists: {(proc.stderr or proc.stdout).strip()}"
+    if agent == "codex":
+        toml = codex_home() / "config.toml"
+        text = toml.read_text(encoding="utf-8") if toml.exists() else ""
+        if "[mcp_servers.serena]" in text:
+            return f"serena: already in {toml}, left as is"
+        backup(toml)
+        toml.parent.mkdir(parents=True, exist_ok=True)
+        block = (f'\n[mcp_servers.serena]\nstartup_timeout_sec = 15\ncommand = {json.dumps(exe)}\n'
+                 f'args = {json.dumps(args)}\n')
+        toml.write_text(text.rstrip("\n") + ("\n" if text else "") + block, encoding="utf-8")
+        return f"serena: {toml}"
+    if agent == "gemini":
+        return serena_json(HOME / ".gemini" / "settings.json", {"command": exe, "args": args})
+    if agent == "cursor":
+        return serena_json(HOME / ".cursor" / "mcp.json", {"command": exe, "args": args})
+    if agent == "copilot":
+        return serena_json(copilot_home() / "mcp-config.json",
+                           {"type": "local", "command": exe, "args": args, "tools": ["*"]})
+    return f"serena: add a server named serena running `{exe} {' '.join(args)}` in Devin Desktop's MCP settings"
+
+
+def uninstall_serena(agent: str) -> str:
+    if agent == "claude" and shutil.which("claude"):
+        got = subprocess.run(["claude", "mcp", "get", "serena"], capture_output=True, text=True).stdout
+        if "--project-from-cwd" in got and "--open-web-dashboard" in got:
+            subprocess.run(["claude", "mcp", "remove", "--scope", "user", "serena"], capture_output=True, text=True)
+    elif agent == "codex":
+        drop_toml_table(codex_home() / "config.toml", "[mcp_servers.serena]", json.dumps(serena_args("codex")))
+    elif agent == "gemini":
+        unserena_json(HOME / ".gemini" / "settings.json", agent)
+    elif agent == "cursor":
+        unserena_json(HOME / ".cursor" / "mcp.json", agent)
+    elif agent == "copilot":
+        unserena_json(copilot_home() / "mcp-config.json", agent)
+    return "serena: removed if Surgical added it" if agent != "devin" else "serena: remove it in Devin Desktop's MCP settings"
+
+
 # ---------- detect and status ----------
 
 def detected() -> dict[str, bool]:
@@ -315,6 +426,8 @@ def main(argv: list[str]) -> int:
         print(__doc__.strip())
         return 0
     action, names = argv[0], argv[1:]
+    serena = "--with-serena" in names
+    names = [n for n in names if n != "--with-serena"]
     unknown = [n for n in names if n not in AGENTS]
     if unknown:
         print(f"unknown agent(s): {', '.join(unknown)}; choose from {', '.join(AGENTS)}", file=sys.stderr)
@@ -329,9 +442,18 @@ def main(argv: list[str]) -> int:
         return 2
     if not names:
         names = [a for a, ok in (detected() if action == "install" else installed()).items() if ok]
+    exe = None
+    if serena and action == "install":
+        exe = serena_bin()
+        if not exe:
+            print("serena: not found and uv is not installed; install uv (https://docs.astral.sh/uv/) "
+                  "and run again", file=sys.stderr)
+            return 1
     funcs = globals()
     for agent in names:
         notes = funcs[f"{action}_{agent}"]()
+        if serena:
+            notes.append(install_serena(agent, exe) if action == "install" else uninstall_serena(agent))
         print(f"{action}ed {agent}:" if action == "install" else f"uninstalled {agent}:")
         for note in notes:
             print(f"  {note}")
