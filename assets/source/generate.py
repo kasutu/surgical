@@ -57,18 +57,18 @@ def diff_card(x, y, w, t, rows, title=None):
         b.append(text(x + 20, cy + 12, title, 14, t["mute"], MONO))
         cy += 34
     for kind, no, s, hl in rows:
-        bgc = {"+": t["add"], "-": t["rem"]}.get(kind)
+        bgc = {"+": t["add"], "-": t["rem"], "!": t["rem"], "r": t["rem"]}.get(kind)
         if bgc:
             b.append(f'<rect x="{x + 1}" y="{cy}" width="{w - 2}" height="{lh}" fill="{bgc}"/>')
-        col = {"+": t["addk"], "-": t["remk"]}.get(kind, t["sub"])
+        col = {"+": t["addk"], "-": t["remk"], "!": t["remk"]}.get(kind, t["sub"])
         b.append(text(x + 20, cy + 20, str(no), 15, t["mute"], MONO))
-        b.append(text(x + 52, cy + 20, kind if kind in "+-" else " ", 15, col, MONO))
+        b.append(text(x + 52, cy + 20, kind if kind in "+-!" else " ", 15, col, MONO))
         if hl:
             a, z = hl
             cw = 9.0  # JetBrains Mono advance at 15px
             b.append(f'<rect x="{x + 72 + a*cw - 1:.1f}" y="{cy + 5}" width="{(z - a)*cw + 2:.1f}" height="20" '
                      f'rx="4" fill="{ACCENT}" fill-opacity="0.22"/>')
-        b.append(text(x + 72, cy + 20, s, 15, t["ink"], MONO))
+        b.append(text(x + 72, cy + 20, s, 15, {"!": t["remk"], "r": t["remk"], "h": t["mute"]}.get(kind, t["ink"]), MONO))
         cy += lh
     return "".join(b), h
 
@@ -88,7 +88,7 @@ for mode, t in THEMES.items():
          text(76, 246, "surgical", 64, t["ink"], SANS, 700, ls=-1.5),
          text(80, 296, "The smallest change that does the job.", 22, t["sub"]),
          text(80, 328, "Self-checking hooks and line:column edits", 22, t["sub"]),
-         text(80, 358, "for Claude Code.", 22, t["sub"])]
+         text(80, 358, "for any coding agent.", 22, t["sub"])]
     card, _ = diff_card(660, 102, 540, t, [
         (" ", 11, "def f(x):", None),
         ("-", 12, "    return x + 1", (15, 16)),
@@ -103,9 +103,11 @@ for mode, t in THEMES.items():
     feats = {
         "challenge": ("Challenges, not prompts",
                       "Risky actions bounce back once. The agent argues it out.",
-                      [("!", "", "Surgical challenge: package.json declares", None),
-                       (" ", "", "dependencies. Does the task require this?", None),
-                       ("+", "", "Needed for the license field. Retrying.", None)]),
+                      [("!", "", "Surgical challenge (from a hook, not", None),
+                       ("r", "", "the user). package.json declares", None),
+                       ("r", "", "dependencies. Does the task require this?", None),
+                       ("+", "", "Needed for the license field. Retrying.", None)],
+                      "PreToolUse:Edit hook error"),
         "review": ("A review at the end of every turn",
                    "Budget, whitespace churn, moved or put-back lines.",
                    [("-", "", "lines removed and later put back", None),
@@ -118,16 +120,18 @@ for mode, t in THEMES.items():
                    (" ", "", "replace_range(12:16, 12:17, \"1\" → \"2\")", None)]),
         "log": ("A durable log in SQLite",
                 "Every challenge, review, and turn summary.",
-                [(" ", 1, "challenge  package.json declares deps", None),
-                 (" ", 2, "review     lines removed and put back", None),
-                 (" ", 3, "turn       surgical: 1 file, +1 -1", None)]),
+                [("h", "id", "time   kind       detail", None),
+                 (" ", 1, "14:02  challenge  package.json declares deps", None),
+                 (" ", 2, "14:03  review     lines removed and put back", None),
+                 (" ", 3, "14:05  turn       surgical: 1 file, +1 -1", None)],
+                "surgical.db  ·  table events"),
     }
-    for key, (title, desc, rows) in feats.items():
+    for key, (title, desc, rows, *head) in feats.items():
         b = [f'<rect width="640" height="360" rx="20" fill="{t["bg"]}"/>',
              f'<rect x="0.5" y="0.5" width="639" height="359" rx="20" fill="none" stroke="{t["line"]}"/>',
              text(36, 64, title, 26, t["ink"], SANS, 650, ls=-0.4),
              text(36, 98, desc, 17, t["sub"])]
-        card, _ = diff_card(36, 140, 568, t, [(k, n, s, h) for k, n, s, h in rows])
+        card, _ = diff_card(36, 140, 568, t, [(k, n, s, h) for k, n, s, h in rows], *head)
         b.append(card)
         write(f"feature-{key}-{mode}.svg", svg(640, 360, "".join(b)))
 

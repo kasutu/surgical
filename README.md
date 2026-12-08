@@ -24,7 +24,7 @@
 
 Coding agents change more than the task needs. Given bugs that were already fixed, agents still edited the code in up to 63% of runs ([ETH SRI](https://eth-sri.github.io/blog/fixedcode)). In 18 models, 11% of the code agents wrote was not needed for the fix ([arXiv 2611.34875](https://arxiv.org/abs/2611.34875)). Rules in a prompt help, and checks that run on every action help more.
 
-Surgical is a Claude Code plugin that keeps the agent to the minimal change and makes it think through side effects. It never asks you anything. When the agent reaches for a risky or wasteful action, a hook sends the action back once with questions, and the agent argues the case with itself. If the action still holds up, the retry goes through. Every check is mechanical: pattern matching, line diffs, and git tree snapshots. No model judges the agent.
+Surgical is a set of hooks and an MCP server for coding agents. It runs in Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot CLI, and Devin Desktop, and any agent that speaks MCP can use its checks. It keeps the agent to the minimal change and makes it think through side effects. It never asks you anything. When the agent reaches for a risky or wasteful action, a hook sends the action back once with questions, and the agent argues the case with itself. If the action still holds up, the retry goes through. Every check is mechanical: pattern matching, line diffs, and git tree snapshots. No model judges the agent.
 
 <a href="#how-it-works"><img src="./assets/readme/icon-star.svg" width="14" height="14"/> See what runs on each event</a>
 
@@ -32,48 +32,78 @@ Surgical is a Claude Code plugin that keeps the agent to the minimal change and 
 
 # Installation
 
-### <img src="./assets/readme/icon-install.svg" width="14" height="14"/> Claude Code plugin
+Every agent needs Python 3.10+ and git. Pick your agent below. Each install is user-level, so it applies to every project.
 
-Requires Python 3.10+ and git.
+For every agent except Claude Code, the hooks and the MCP server run from a clone of this repo, so clone it first and keep it in place:
+
+```bash
+git clone https://github.com/kasutu/surgical ~/.local/share/surgical
+```
+
+The installer writes only Surgical's own entries, backs up each file once to `<file>.surgical-bak`, and leaves your other settings alone. `python3 ~/.local/share/surgical/scripts/surgical.py status` shows which agents it found and where Surgical is installed.
+
+### <img src="./assets/readme/icon-install.svg" width="14" height="14"/> Claude Code
+
+This repo is its own plugin marketplace (`.claude-plugin/marketplace.json`), so you add it by its GitHub name. It does not go through Anthropic's official marketplace:
 
 ```bash
 claude plugin marketplace add kasutu/surgical
 claude plugin install surgical@surgical --scope user
 ```
 
-Restart Claude Code. The plugin runs in every project, and the line and column tools appear as `mcp__plugin_surgical_surgical__*`.
+Restart Claude Code. The line and column tools appear as `mcp__plugin_surgical_surgical__*`. No clone is needed.
 
-### <img src="./assets/readme/icon-book.svg" width="14" height="14"/> Other agents
-
-The same engine runs in Codex, Gemini CLI, Cursor, GitHub Copilot CLI, and Devin Desktop (formerly Windsurf). Clone the repo and run the installer. With no names it installs into every agent it finds.
+### <img src="./assets/readme/icon-install.svg" width="14" height="14"/> Codex
 
 ```bash
-git clone https://github.com/kasutu/surgical ~/.local/share/surgical
-python3 ~/.local/share/surgical/scripts/surgical.py install          # or: install codex gemini cursor
-python3 ~/.local/share/surgical/scripts/surgical.py status
+python3 ~/.local/share/surgical/scripts/surgical.py install codex
 ```
 
-The installer writes user-level config, backs up each file once to `<file>.surgical-bak`, and adds or removes only Surgical's own entries.
+This writes the hooks to `~/.codex/hooks.json` and the MCP server to `~/.codex/config.toml` (or under `$CODEX_HOME`). Run `/hooks` in Codex once to review and trust the new hooks. `apply_patch` edits get the same checks as other edits.
 
-| Agent | Hooks | MCP server | Notes |
-| ----- | ----- | ---------- | ----- |
-| Claude Code | plugin | plugin | Also installable with `claude plugin install`. |
-| Codex | `~/.codex/hooks.json` | `~/.codex/config.toml` | Run `/hooks` once to trust them. `apply_patch` edits get the same checks. |
-| Gemini CLI | `~/.gemini/settings.json` | same file | Review with `/hooks`. |
-| Cursor | `~/.cursor/hooks.json` | `~/.cursor/mcp.json` | The turn review arrives as a follow-up message. |
-| GitHub Copilot CLI | `~/.copilot/hooks/surgical.json` | `~/.copilot/mcp-config.json` | |
-| Devin Desktop / Windsurf | `~/.config/devin/config.json` | add by hand | |
-
-Agents without hooks (Aider, Cline, Zed, Amp, and others) can still use Surgical. Register the MCP server, `python3 <clone>/scripts/surgical-mcp.py`, and copy [`templates/AGENTS.md`](./templates/AGENTS.md) into the project. The agent then runs the checks itself with `begin_task`, `check_command`, `check_edit`, and `review_changes`.
-
-### <img src="./assets/readme/icon-sliders.svg" width="14" height="14"/> From a clone
-
-Pass the clone's path to `claude plugin marketplace add`. After a change, bump `version` in `.claude-plugin/plugin.json`, then run:
+### <img src="./assets/readme/icon-install.svg" width="14" height="14"/> Gemini CLI
 
 ```bash
-claude plugin marketplace update surgical
-claude plugin update surgical@surgical --scope user
+python3 ~/.local/share/surgical/scripts/surgical.py install gemini
 ```
+
+This writes the hooks and the MCP server to `~/.gemini/settings.json`. Run `/hooks` in Gemini CLI to confirm they are enabled.
+
+### <img src="./assets/readme/icon-install.svg" width="14" height="14"/> Cursor
+
+```bash
+python3 ~/.local/share/surgical/scripts/surgical.py install cursor
+```
+
+This writes the hooks to `~/.cursor/hooks.json` and the MCP server to `~/.cursor/mcp.json`. The end-of-turn review arrives as a follow-up message.
+
+### <img src="./assets/readme/icon-install.svg" width="14" height="14"/> GitHub Copilot CLI
+
+```bash
+python3 ~/.local/share/surgical/scripts/surgical.py install copilot
+```
+
+This writes the hooks to `~/.copilot/hooks/surgical.json` and the MCP server to `~/.copilot/mcp-config.json` (or under `$COPILOT_HOME`).
+
+### <img src="./assets/readme/icon-install.svg" width="14" height="14"/> Devin Desktop (formerly Windsurf)
+
+```bash
+python3 ~/.local/share/surgical/scripts/surgical.py install devin
+```
+
+This writes the hooks to `~/.config/devin/config.json` (`%APPDATA%\devin\config.json` on Windows). The installer does not register the MCP server here: add a server named `surgical` in Devin Desktop's MCP settings that runs `python3 ~/.local/share/surgical/scripts/surgical-mcp.py`.
+
+### <img src="./assets/readme/icon-book.svg" width="14" height="14"/> Agents without hooks
+
+Aider, Cline, Zed, Amp, and other agents without a hook system can still use Surgical through MCP. Register a server that runs `python3 ~/.local/share/surgical/scripts/surgical-mcp.py`, then copy [`templates/AGENTS.md`](./templates/AGENTS.md) into the project. The agent then runs the checks itself with `begin_task`, `check_command`, `check_edit`, and `review_changes`.
+
+### <img src="./assets/readme/icon-sliders.svg" width="14" height="14"/> Updating and removing
+
+Claude Code: run `claude plugin marketplace update surgical`, then `claude plugin update surgical@surgical --scope user`. If you installed from a local clone (pass its path to `claude plugin marketplace add`), bump `version` in `.claude-plugin/plugin.json` after a change so the update picks it up.
+
+Other agents: `git -C ~/.local/share/surgical pull`. The hooks point at the clone, so there is nothing to reinstall.
+
+To remove Surgical from an agent, run `python3 ~/.local/share/surgical/scripts/surgical.py uninstall <agent>`. With no agent name, `install` and `uninstall` act on every agent the installer finds.
 
 <br />
 <br />
@@ -123,9 +153,11 @@ claude plugin update surgical@surgical --scope user
 
 # How it works
 
+The events below use Claude Code's names. Each other agent runs the same checks on its own equivalent events (for example `BeforeTool` in Gemini CLI or `beforeShellExecution` in Cursor).
+
 | Event | What it does |
 | ----- | ------------ |
-| SessionStart | Adds the scope rules to the agent's context, also after `/clear` and compaction. |
+| SessionStart | Adds the scope rules to the agent's context (in Claude Code, also after `/clear` and compaction). |
 | UserPromptSubmit | Snapshots the working tree as the turn's baseline. |
 | PreToolUse on edits | Challenges the first write to a lockfile, manifest, `.env`, migration, CI or deploy config, existing test, or a file outside the project. Challenges an edit that removes lines and adds the same lines back, an Edit whose `old_string` is mostly unchanged context, and a `Write` that rewrites a file while keeping most of it. Covers the MCP edit tools too. |
 | PreToolUse on Bash | Challenges destructive git, recursive deletes, destructive SQL, dependency changes, deploy or publish commands, and shell writes to protected files. `rm -r` on `/` or `~` is always refused. |
@@ -144,7 +176,7 @@ Snapshots write blob objects into `.git/objects`. Nothing references them, so `g
 
 # Line and column edits
 
-The plugin bundles a stdlib-only MCP server, [`scripts/surgical-mcp.py`](./scripts/surgical-mcp.py), declared in `plugin.json`.
+Surgical bundles a stdlib-only MCP server, [`scripts/surgical-mcp.py`](./scripts/surgical-mcp.py). The Claude Code plugin declares it in `plugin.json`, and the installer registers it for the other agents. Each agent shows the tools under its own prefix.
 
 | Tool | Does |
 | ---- | ---- |
@@ -162,7 +194,7 @@ Positions are 1-based and columns count characters. Each edit takes `expected_te
 
 # State
 
-State lives in SQLite at `~/.claude/plugins/data/surgical-surgical/surgical.db`, which survives plugin updates. Each hook run is one transaction, so parallel tool calls queue instead of overwriting each other.
+State lives in a SQLite file, `surgical.db`. In Claude Code it is at `~/.claude/plugins/data/surgical-surgical/surgical.db`, which survives plugin updates. Other agents keep it in the system temp directory (`/tmp/surgical.db` on most Linux and macOS systems). Each hook run is one transaction, so parallel tool calls queue instead of overwriting each other.
 
 | Table | Holds |
 | ----- | ----- |
