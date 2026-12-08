@@ -112,6 +112,13 @@ class HookTest(unittest.TestCase):
                 out = self.pre("Write", {"file_path": str(self.repo / rel), "content": "x"})
                 self.assertIsNone(self.decision(out))
 
+    def test_test_file_created_by_agent_is_not_challenged_later(self) -> None:
+        new_test = self.repo / "tests" / "test_fresh.py"
+        self.assertIsNone(self.decision(self.pre("Write", {"file_path": str(new_test), "content": "x = 1\n"})))
+        new_test.write_text("x = 1\n")
+        out = self.pre("Edit", {"file_path": str(new_test), "old_string": "x = 1", "new_string": "x = 2"})
+        self.assertIsNone(self.decision(out))
+
     def test_outside_project_is_challenged(self) -> None:
         out = self.pre("Write", {"file_path": str(Path.home() / "surgical-test-outside.txt"), "content": "x"})
         self.assertEqual(self.decision(out), "deny")

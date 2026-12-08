@@ -45,11 +45,26 @@ Restart Claude Code. The plugin runs in every project, and the line and column t
 
 ### <img src="./assets/readme/icon-book.svg" width="14" height="14"/> Other agents
 
-Hooks only run in Claude Code. For Codex, Cursor, Copilot, and others, copy [`templates/AGENTS.md`](./templates/AGENTS.md) into the repo root, and register the MCP server:
+The same engine runs in Codex, Gemini CLI, Cursor, GitHub Copilot CLI, and Devin Desktop (formerly Windsurf). Clone the repo and run the installer. With no names it installs into every agent it finds.
 
 ```bash
-python3 <clone>/scripts/surgical-mcp.py
+git clone https://github.com/kasutu/surgical ~/.local/share/surgical
+python3 ~/.local/share/surgical/scripts/surgical.py install          # or: install codex gemini cursor
+python3 ~/.local/share/surgical/scripts/surgical.py status
 ```
+
+The installer writes user-level config, backs up each file once to `<file>.surgical-bak`, and adds or removes only Surgical's own entries.
+
+| Agent | Hooks | MCP server | Notes |
+| ----- | ----- | ---------- | ----- |
+| Claude Code | plugin | plugin | Also installable with `claude plugin install`. |
+| Codex | `~/.codex/hooks.json` | `~/.codex/config.toml` | Run `/hooks` once to trust them. `apply_patch` edits get the same checks. |
+| Gemini CLI | `~/.gemini/settings.json` | same file | Review with `/hooks`. |
+| Cursor | `~/.cursor/hooks.json` | `~/.cursor/mcp.json` | The turn review arrives as a follow-up message. |
+| GitHub Copilot CLI | `~/.copilot/hooks/surgical.json` | `~/.copilot/mcp-config.json` | |
+| Devin Desktop / Windsurf | `~/.config/devin/config.json` | add by hand | |
+
+Agents without hooks (Aider, Cline, Zed, Amp, and others) can still use Surgical. Register the MCP server, `python3 <clone>/scripts/surgical-mcp.py`, and copy [`templates/AGENTS.md`](./templates/AGENTS.md) into the project. The agent then runs the checks itself with `begin_task`, `check_command`, `check_edit`, and `review_changes`.
 
 ### <img src="./assets/readme/icon-sliders.svg" width="14" height="14"/> From a clone
 
@@ -136,6 +151,10 @@ The plugin bundles a stdlib-only MCP server, [`scripts/surgical-mcp.py`](./scrip
 | `read_range` | Returns numbered lines, to get exact positions. |
 | `replace_lines` | Replaces whole lines `start_line..end_line`. |
 | `replace_range` | Replaces text from `start_line:start_col` up to, not including, `end_line:end_col`. |
+| `begin_task` | Records the working tree as the task's baseline. |
+| `check_command` | Reports what a shell command risks before it runs. |
+| `check_edit` | Reports protected paths, put-back lines, and oversized old text before an edit. |
+| `review_changes` | Reviews the diff since `begin_task`, the same way the Stop hook does. |
 
 Positions are 1-based and columns count characters. Each edit takes `expected_text`, the text the range holds now. If the file has changed, nothing is written and the error shows the current lines, so a stale position cannot hit the wrong spot. Line endings and file mode are kept.
 
@@ -187,7 +206,7 @@ python3 -m unittest discover -s tests
 
 # Stack
 
-- Python 3 standard library for the hooks and the MCP server
+- Python 3 standard library for the hooks, the agent adapters, the installer, and the MCP server
 - git tree objects for snapshots
 - SQLite for state
 - VectorCraft for the logo and README art; the `.vectorcraft` source and the SVG generator are in [`assets/source`](./assets/source)

@@ -50,9 +50,34 @@ class McpTest(unittest.TestCase):
         result = self.rpc("tools/call", {"name": name, "arguments": arguments})["result"]
         return result["content"][0]["text"], result["isError"]
 
-    def test_lists_three_tools(self) -> None:
+    def test_lists_tools(self) -> None:
         names = [t["name"] for t in self.rpc("tools/list")["result"]["tools"]]
-        self.assertEqual(names, ["read_range", "replace_lines", "replace_range"])
+        self.assertEqual(names, ["read_range", "replace_lines", "replace_range", "begin_task", "check_command",
+                                 "check_edit", "review_changes"])
+
+    def test_check_command(self) -> None:
+        text, err = self.call("check_command", command="git push --force")
+        self.assertFalse(err)
+        self.assertIn("force-pushes", text)
+        self.assertEqual(self.call("check_command", command="ls")[0], "No risks found.")
+        self.assertIn("Do not run it", self.call("check_command", command="rm -rf ~")[0])
+
+    def test_check_edit(self) -> None:
+        text, _ = self.call("check_edit", file_path="app.py", old_text="def f(x):\n    return x + 1",
+                            new_text="    return x + 1\ndef f(x):")
+        self.assertIn("adds the same text back", text)
+
+    def test_begin_and_review_changes(self) -> None:
+        subprocess.run(["git", "-C", str(self.dir), "init", "-q"], check=True)
+        text, err = self.call("review_changes")
+        self.assertTrue(err)
+        self.assertIn("begin_task", text)
+        text, err = self.call("begin_task")
+        self.assertFalse(err, text)
+        self.file.write_text(TEXT.replace("    return", "        return"))
+        text, _ = self.call("review_changes", finish=True)
+        self.assertIn("only in whitespace", text)
+        self.assertTrue(self.call("review_changes")[1])  # finished: no baseline left
 
     def test_read_range_numbers_lines(self) -> None:
         text, err = self.call("read_range", file_path="app.py", start_line=5, end_line=6)

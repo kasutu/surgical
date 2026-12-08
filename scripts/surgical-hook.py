@@ -74,7 +74,7 @@ CHALLENGE = (
 )
 
 EDIT_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
-MCP_EDIT = re.compile(r"__(replace_range|replace_lines)$")
+MCP_EDIT = re.compile(r"(replace_range|replace_lines)$")
 OVERSIZE_MIN_LINES = 8   # old_string shorter than this is never called oversized
 
 
@@ -153,8 +153,12 @@ JS_CHANGE = {"remove", "rm", "uninstall", "un", "update", "up", "upgrade"}
 
 # ---------- io and state ----------
 
+OUT: list[dict] = []
+
+
 def emit(payload: dict) -> int:
-    print(json.dumps(payload))
+    """Collect the engine's answer; main() renders it for the calling agent."""
+    OUT.append(payload)
     return 0
 
 
@@ -480,6 +484,11 @@ def on_pre_edit(event: dict, tool: str) -> int:
     pending: list[tuple[str, str]] = []
 
     reason = protected_reason(path, project_dir(event))
+    if not path.exists() and not reason and f"edit:{path}" not in state["challenged"]:
+        # A plain file the agent creates is its own work, so a later edit to it (say, a new
+        # test) is not an edit to an existing test.
+        state["challenged"].append(f"edit:{path}")
+        save_state(session, state)
     if reason:
         pending.append((f"edit:{path}", reason))
 
@@ -539,8 +548,9 @@ def rm_check(toks: list[str], base: Path, project: Path) -> tuple[str, str] | No
         toks = toks[1:]
     if not toks or toks[0] != "rm":
         return None
-    flags = [t for t in toks[1:] if t.startswith("-")]
-    targets = [t for t in toks[1:] if not t.startswith("-")]
+    args = [t for t in toks[1:] if not re.match(r"^\d*[<>]", t)]  # drop redirections such as 2>/dev/null
+    flags = [t for t in args if t.startswith("-")]
+    targets = [t for t in args if not t.startswith("-")]
     recursive = any(t == "--recursive" or (not t.startswith("--") and "r" in t.lower()) for t in flags)
     if not recursive:
         return None
@@ -610,18 +620,16 @@ def protected_writes(command: str, project: Path) -> list[tuple[Path, str]]:
     return hits
 
 
-def on_pre_bash(event: dict) -> int:
-    session = event.get("session_id", "")
-    command = str((event.get("tool_input") or {}).get("command", ""))
+def bash_risks(command: str, project: Path) -> tuple[str | None, str, list[tuple[Path, str]]]:
+    """(refusal, risk summary, protected writes) for a shell command. No state."""
     risks: list[str] = []
-    base = project_dir(event)
+    base = project
     for seg in segments(command):
         toks = tokens(seg)
         base = follow_cd(toks, base)
-        rm = rm_check(toks, base, project_dir(event))
+        rm = rm_check(toks, base, project)
         if rm and rm[0] == "deny":
-            log_event(session, "refused", command)
-            return pre_decision("deny", rm[1])
+            return rm[1], "", []
         if rm:
             risks.append(rm[1])
         dep = dep_check(toks)
@@ -633,9 +641,19 @@ def on_pre_bash(event: dict) -> int:
     why = ""
     if risks:
         why = "This command " + "; ".join(dict.fromkeys(risks)) + "."
-    writes = protected_writes(command, project_dir(event))
+    writes = protected_writes(command, project)
     if writes:
         why += (" " if why else "") + "It writes to a protected file: " + " ".join(r for _, r in writes)
+    return None, why, writes
+
+
+def on_pre_bash(event: dict) -> int:
+    session = event.get("session_id", "")
+    command = str((event.get("tool_input") or {}).get("command", ""))
+    refusal, why, writes = bash_risks(command, project_dir(event))
+    if refusal:
+        log_event(session, "refused", command)
+        return pre_decision("deny", refusal)
     if why:
         key = "bash:" + " ".join(command.split())
         also = [f"edit:{p}" for p, _ in writes]
@@ -706,6 +724,29 @@ def on_stop(event: dict) -> int:
         save_state(session, state)
         return 0
 
+    signals, files, added, removed = turn_signals(state, root, tree)
+    if signals:
+        save_state(session, state)
+        log_event(session, "review", "; ".join(signals), root)
+        return emit({
+            "decision": "block",
+            "reason": "Surgical review (from a hook, not the user): " + "; ".join(signals) + ". "
+                      "Argue against your own diff. For each flagged item, either name the part of the task "
+                      "that needs it or revert it, so the diff holds only the minimal change. Then finish with "
+                      "the files changed, what you verified, and any side effects. If everything holds up, "
+                      "say so in one line per item and finish.",
+        })
+    state["turn"] = None
+    save_state(session, state)
+    count = len(files)
+    summary = f"surgical: {count} file{'s' if count != 1 else ''}, +{added} -{removed}"
+    log_event(session, "turn", summary, root)
+    return emit({"systemMessage": summary})
+
+
+def turn_signals(state: dict, root: str, tree: str) -> tuple[list[str], dict, int, int]:
+    """Everything the turn review flags, measured from the turn's baseline to `tree`."""
+    turn = state["turn"]
     files = tree_diff(root, turn["base"], tree)
     added = sum(len(c["added"]) for c in files.values())
     removed = sum(len(c["removed"]) for c in files.values())
@@ -743,52 +784,74 @@ def on_stop(event: dict) -> int:
         signals.append("deleted " + ", ".join(deleted))
     if protected:
         signals.append("protected files changed without a challenge (probably through Bash): " + ", ".join(protected))
+    return signals, files, added, removed
 
-    if signals:
-        save_state(session, state)
-        log_event(session, "review", "; ".join(signals), root)
-        return emit({
-            "decision": "block",
-            "reason": "Surgical review (from a hook, not the user): " + "; ".join(signals) + ". "
-                      "Argue against your own diff. For each flagged item, either name the part of the task "
-                      "that needs it or revert it, so the diff holds only the minimal change. Then finish with "
-                      "the files changed, what you verified, and any side effects. If everything holds up, "
-                      "say so in one line per item and finish.",
-        })
-    state["turn"] = None
-    save_state(session, state)
-    count = len(files)
-    summary = f"surgical: {count} file{'s' if count != 1 else ''}, +{added} -{removed}"
-    log_event(session, "turn", summary, root)
-    return emit({"systemMessage": summary})
+
+def load_adapters():
+    import importlib.util
+    here = Path(__file__).resolve().parent
+    spec = importlib.util.spec_from_file_location("surgical_adapters", here / "surgical_adapters.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def agent_arg(argv: list[str]) -> str:
+    for i, arg in enumerate(argv):
+        if arg == "--agent" and i + 1 < len(argv):
+            return argv[i + 1]
+        if arg.startswith("--agent="):
+            return arg.split("=", 1)[1]
+    return os.environ.get("SURGICAL_AGENT", "claude")
+
+
+def run_events(events: list[dict]) -> None:
+    """Run each internal event until one produces an answer."""
+    global DB
+    needs_db = any(e.get("hook_event_name") != "SessionStart" for e in events)
+    if needs_db:
+        try:
+            DB = open_db()
+            DB.execute("BEGIN IMMEDIATE")
+        except sqlite3.Error as exc:
+            print(f"surgical hook: state database unavailable: {exc}", file=sys.stderr)
+            return
+    try:
+        for event in events:
+            dispatch(event, event.get("hook_event_name", ""), event.get("tool_name", ""))
+            if OUT:
+                break
+    finally:
+        if needs_db:
+            try:
+                DB.execute("COMMIT")
+            except sqlite3.Error:
+                pass
+            DB.close()
 
 
 def main() -> int:
     if os.environ.get("SURGICAL_HOOK", "").lower() in {"off", "0", "false"}:
         return 0
     try:
-        event = json.load(sys.stdin)
+        raw = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError):
         return 0
-    name = event.get("hook_event_name", "")
-    tool = event.get("tool_name", "")
-    if name == "SessionStart":
-        return emit({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": RULES}})
-    global DB
-    try:
-        DB = open_db()
-        DB.execute("BEGIN IMMEDIATE")
-    except sqlite3.Error as exc:
-        print(f"surgical hook: state database unavailable: {exc}", file=sys.stderr)
+    agent = agent_arg(sys.argv[1:])
+    adapters = load_adapters()
+    if agent not in adapters.AGENTS:
+        print(f"surgical hook: unknown agent {agent!r}", file=sys.stderr)
         return 0
     try:
-        return dispatch(event, name, tool)
-    finally:
-        try:
-            DB.execute("COMMIT")
-        except sqlite3.Error:
-            pass
-        DB.close()
+        events = adapters.normalize(raw, agent)
+    except Exception as exc:
+        print(f"surgical hook: cannot read {agent} event: {exc}", file=sys.stderr)
+        return 0
+    run_events(events)
+    text, code = adapters.render(OUT[0] if OUT else None, agent, events[0] if events else {})
+    if text:
+        print(text)
+    return code
 
 
 def dispatch(event: dict, name: str, tool: str) -> int:

@@ -4,10 +4,17 @@
 Stdlib only. Speaks MCP (JSON-RPC 2.0, one message per line) on stdio.
 
 Tools:
-  read_range     numbered lines from a file
-  replace_lines  replace whole lines, guarded by their current text
-  replace_range  replace text between two line:column positions, guarded by
-                 the current text in that range
+  read_range      numbered lines from a file
+  replace_lines   replace whole lines, guarded by their current text
+  replace_range   replace text between two line:column positions, guarded by
+                  the current text in that range
+  begin_task      record the working tree as the task's baseline
+  check_command   say what a shell command risks, before running it
+  check_edit      say what a planned edit risks, before making it
+  review_changes  review the diff since begin_task, as the Stop hook does
+
+The last four run the same engine as the hooks. They let agents without
+hook support (or any agent, on request) run Surgical's checks themselves.
 
 Positions are 1-based. Columns count characters, so a tab is one column.
 A range runs from (start_line, start_col) up to but not including
@@ -26,7 +33,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-SERVER = {"name": "surgical", "version": "0.3.2"}
+SERVER = {"name": "surgical", "version": "0.4.0"}
 DEFAULT_PROTOCOL = "2025-06-18"
 CONTEXT = 2
 
@@ -87,6 +94,84 @@ TOOLS = [
         },
     },
 ]
+
+
+PROJECT_PROP = {"type": "string", "description": "Project root. Default: CLAUDE_PROJECT_DIR or the working directory."}
+
+TOOLS += [
+    {
+        "name": "begin_task",
+        "description": "Call at the start of a coding task. Records the working tree (git) as the baseline that "
+                       "review_changes compares against. Your uncommitted work from before is not counted.",
+        "inputSchema": {"type": "object", "properties": {"project_dir": PROJECT_PROP}},
+    },
+    {
+        "name": "check_command",
+        "description": "Call before running a shell command you are unsure about. Reports destructive git, "
+                       "recursive deletes, destructive SQL, dependency changes, deploys, and writes to protected "
+                       "files. Argue any risk out with yourself before running the command.",
+        "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "project_dir": PROJECT_PROP},
+                        "required": ["command"]},
+    },
+    {
+        "name": "check_edit",
+        "description": "Call before an edit. Reports protected paths, lines removed only to be added back, and "
+                       "old text that is mostly unchanged context.",
+        "inputSchema": {"type": "object", "properties": {
+            "file_path": {"type": "string"}, "old_text": {"type": "string"}, "new_text": {"type": "string"},
+            "project_dir": PROJECT_PROP}, "required": ["file_path", "old_text", "new_text"]},
+    },
+    {
+        "name": "review_changes",
+        "description": "Call before you finish. Reviews the diff since begin_task: size budget, whitespace-only "
+                       "changes, moved or put-back lines, deleted and protected files. Defend or revert each "
+                       "flagged item. finish=true closes the task.",
+        "inputSchema": {"type": "object", "properties": {"project_dir": PROJECT_PROP,
+                                                         "finish": {"type": "boolean", "default": False}}},
+    },
+]
+
+_ENGINE = None
+
+
+def engine():
+    """The hook engine (surgical-hook.py), loaded once."""
+    global _ENGINE
+    if _ENGINE is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("surgical_engine", Path(__file__).resolve().parent / "surgical-hook.py")
+        _ENGINE = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_ENGINE)
+    return _ENGINE
+
+
+def project_of(args: dict) -> Path:
+    return resolve(args.get("project_dir") or ".")
+
+
+class Session:
+    """Open the engine's state database for one tool call."""
+
+    def __init__(self, project: Path):
+        self.eng = engine()
+        self.project = project
+        self.id = "mcp:" + str(project.resolve())
+
+    def __enter__(self):
+        self.eng.DB = self.eng.open_db()
+        self.eng.DB.execute("BEGIN IMMEDIATE")
+        self.eng.OUT.clear()
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self.eng.DB.execute("COMMIT")
+        finally:
+            self.eng.DB.close()
+        return False
+
+    def event(self) -> dict:
+        return {"session_id": self.id, "cwd": str(self.project)}
 
 
 class ToolError(Exception):
@@ -232,7 +317,79 @@ def replace_range(args: dict) -> str:
             + numbered(split(out), sl - CONTEXT, last + CONTEXT))
 
 
-HANDLERS = {"read_range": read_range, "replace_lines": replace_lines, "replace_range": replace_range}
+def begin_task(args: dict) -> str:
+    project = project_of(args)
+    with Session(project) as s:
+        if not s.eng.repo_root(project):
+            raise ToolError(f"{project} is not in a git repository; begin_task needs git to measure changes.")
+        s.eng.on_prompt(s.event())
+        turn = s.eng.load_state(s.id)["turn"]
+    if not turn:
+        raise ToolError("Could not snapshot the working tree.")
+    return (f"Baseline recorded for {turn['root']} (tree {turn['base'][:12]}). "
+            "Call review_changes before you finish.")
+
+
+def check_command(args: dict) -> str:
+    project = project_of(args)
+    refusal, why, _ = engine().bash_risks(str(args["command"]), project)
+    if refusal:
+        return refusal + " Do not run it."
+    if why:
+        return (why + " Before running it, argue it out: does the task require it, what depends on it, "
+                "how would it be undone, and is there a smaller command?")
+    return "No risks found."
+
+
+def check_edit(args: dict) -> str:
+    eng = engine()
+    project = project_of(args)
+    path = resolve(args["file_path"])
+    old, new = str(args["old_text"]), str(args["new_text"])
+    notes = []
+    reason = eng.protected_reason(path, project)
+    if reason:
+        notes.append(reason)
+    removed, added = eng.line_changes(old, new)
+    echo = eng.echoes(removed, added)
+    if echo:
+        notes.append(f"The edit removes {len(echo)} line(s) and adds the same text back: {eng.preview(echo)}. "
+                     "Narrow it to the lines that change.")
+    total = len(old.splitlines())
+    same, changed = eng.unchanged_context(old, new)
+    if total >= eng.OVERSIZE_MIN_LINES and same > max(4, 3 * max(changed, 1)):
+        notes.append(f"The old text has {total} lines but only {changed} change. Use replace_lines or "
+                     "replace_range on the exact lines.")
+    return " ".join(notes) if notes else "No risks found."
+
+
+def review_changes(args: dict) -> str:
+    project = project_of(args)
+    with Session(project) as s:
+        state = s.eng.load_state(s.id)
+        if not state.get("turn"):
+            raise ToolError("No baseline. Call begin_task at the start of the task.")
+        s.eng.on_post_tool(s.event())
+        state = s.eng.load_state(s.id)
+        root = state["turn"]["root"]
+        tree = s.eng.tree_snapshot(root)
+        if not tree:
+            raise ToolError("Could not snapshot the working tree.")
+        signals, files, added, removed = s.eng.turn_signals(state, root, tree)
+        summary = f"{len(files)} file{'s' if len(files) != 1 else ''}, +{added} -{removed}"
+        s.eng.log_event(s.id, "review" if signals else "turn", "; ".join(signals) or summary, root)
+        if args.get("finish"):
+            state["turn"] = None
+            s.eng.save_state(s.id, state)
+    if signals:
+        return ("Review: " + summary + ". Flagged: " + "; ".join(signals) + ". For each item, name the part of "
+                "the task that needs it or revert it.")
+    return "Review: " + summary + ". Nothing flagged."
+
+
+HANDLERS = {"read_range": read_range, "replace_lines": replace_lines, "replace_range": replace_range,
+            "begin_task": begin_task, "check_command": check_command, "check_edit": check_edit,
+            "review_changes": review_changes}
 
 
 # ---------- protocol ----------

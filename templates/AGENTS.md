@@ -16,3 +16,10 @@ Deleting files, schema or migration changes, dependency changes, CI or deploy co
 ## Finish
 - Re-read your diff and drop anything the task did not need.
 - Report the files changed, what you verified (with output), what you did not verify, and any side effects.
+
+## With the surgical MCP server
+If the `surgical` MCP tools are available:
+- Call `begin_task` when you start a coding task.
+- Call `check_command` before a shell command that deletes, rewrites history, changes dependencies, or deploys.
+- Call `check_edit` before an edit you are unsure about. Use `read_range`, then `replace_lines` or `replace_range`, to change exact lines.
+- Call `review_changes` before you finish, and defend or revert each flagged item.
